@@ -1,0 +1,24 @@
+id = "home-assistant"
+version = "0.1.0"
+kinds = ["homeassistant.state"]
+tenant_hosts = true
+icon = "house-plug"
+protocol = "0.3.0"
+
+[execution."homeassistant.state"]
+automatic_retry = true
+requires = ["expressions", "batch", "http"]
+
+[[credential_types]]
+id = "account"
+label = "Home Assistant"
+expose = true
+service_url = { label = "Home Assistant origin", placeholder = "https://ha.example.org:8123", path = false }
+test_path = "/api/"
+fields = [{ name = "token", label = "Long-lived access token", secret = true }]
+auth = { kind = "bearer", token = "token" }
+
+[[credential_bindings]]
+type = "account"
+kinds = ["homeassistant.state"]
+required = true
