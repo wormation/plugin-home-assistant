@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "variables": {},
+  "flows": [
+    {
+      "key": "4f566944-e720-44fa-8263-2dae0765d587",
+      "name": "Home Assistant · entity state",
+      "credentials": [
+        {
+          "type": "plugin:1dd678c273280b3d6508a034ffbdb0e74f7d914eeb4b4d4a3a27b06c52ea52f5",
+          "name": "Home Assistant smoke account"
+        }
+      ],
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ]
+      },
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "read"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "start",
+            "type": "trigger.start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "config": {}
+          },
+          {
+            "id": "read",
+            "type": "tenantpkg.home-assistant.homeassistant.state@0.1.0:567516fb03ff411e430b606565eab6ce8d93a2734b46cf184e413ceb984d11ed",
+            "position": {
+              "x": 270,
+              "y": 0
+            },
+            "config": {
+              "operation": "getState",
+              "credential": "rustmation:credential:0",
+              "baseUrl": "https://ha.example.org:8123",
+              "entityId": "{{ $json.entityId }}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
