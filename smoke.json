@@ -7,7 +7,7 @@
       "name": "Home Assistant · entity state",
       "credentials": [
         {
-          "type": "plugin:d526b94fb86d71c77b62e5982c23e9b7ad43ba917424fd59053b11ce1eb97df7",
+          "type": "plugin:63670faa359ac81e0e599b9d25d895ce5bd4b7c5e18ec48bdd4a8f4e8aeada0f",
           "name": "Home Assistant smoke account"
         }
       ],
@@ -35,7 +35,7 @@
           },
           {
             "id": "read",
-            "type": "tenantpkg.home-assistant.homeassistant.state@0.1.1:d1bebc32ea48ab19ccff0d673251249a5fb91697bc4a967e16efff5e811ba330",
+            "type": "tenantpkg.home-assistant.homeassistant.state@0.1.1:22b04a41dfe6b8d92b4e89efbb2338fc6a92bcb4ee0f395f1e356f10a96ccd85",
             "position": {
               "x": 270,
               "y": 0
