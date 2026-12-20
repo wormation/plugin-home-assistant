@@ -175,22 +175,72 @@ mod tests {
             assert_eq!(state(BASE, id, |_| panic!()).unwrap_err(), INVALID);
         }
     }
-    #[test]
-    fn keep_nested_attributes_drop_context_and_check_id() {
-        let result = |entity: &str| {
-            state(BASE, "sensor.room_2", |req| {
-                assert_eq!(
-                    req.url,
-                    "https://ha.example.org:8123/api/states/sensor.room_2"
-                );
-                assert_eq!(req.max_response_bytes, 262144);
-                assert!(req.headers.is_empty());
-                Ok(HttpResponse{status:200,headers:vec![],body:json!({"entity_id":entity,"state":"unavailable","attributes":{"nested":[1,true]},"last_changed":"a","last_updated":"b","context":{"id":"drop"}}).to_string().into_bytes()})
+    fn read(id: &str, status: u16, body: Value) -> Result<Value, String> {
+        let output = state(BASE, id, |req| {
+            assert_eq!(req.method, "GET");
+            assert_eq!(req.url, format!("{BASE}/api/states/{id}"));
+            assert_eq!(req.max_response_bytes, 262144);
+            assert!(req.headers.is_empty() && req.body.is_none());
+            Ok(HttpResponse {
+                status,
+                headers: vec![("x-test".into(), "omit".into())],
+                body: serde_json::to_vec(&body).unwrap(),
             })
-        };
-        assert_eq!(result("sensor.other").unwrap_err(), BAD_REPLY);
-        let output: Value = serde_json::from_str(&result("sensor.room_2").unwrap()).unwrap();
-        assert_eq!(output["attributes"]["nested"], json!([1, true]));
-        assert!(output.get("context").is_none() && output.get("last_reported").is_none());
+        })?;
+        Ok(serde_json::from_str(&output).unwrap())
+    }
+
+    #[test]
+    fn direct_state_items_preserve_nested_attributes_and_optional_timestamp() {
+        for (id, value, reported) in [
+            ("sensor.room_2", "20.1", None),
+            (
+                "sensor.temperature",
+                "unavailable",
+                Some("2026-01-02T03:04:07Z"),
+            ),
+        ] {
+            let mut expected = json!({
+                "entity_id": id, "state": value,
+                "attributes": {"nested": [1, {"values": [true, null, true]}]},
+                "last_changed": "2026-01-02T03:04:05Z", "last_updated": "2026-01-02T03:04:06Z"
+            });
+            let mut reply = expected.clone();
+            reply["context"] = json!({"id": "drop"});
+            reply["last_reported"] = json!(reported);
+            if let Some(timestamp) = reported {
+                expected["last_reported"] = json!(timestamp);
+            }
+            assert_eq!(read(id, 200, reply).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn reject_mismatched_entity_and_malformed_replies() {
+        for body in [
+            json!({"entity_id":"sensor.other","state":"on","attributes":{},
+                   "last_changed":"a","last_updated":"b"}),
+            json!({"entity_id":"sensor.room_2","state":"on","attributes":[],
+                   "last_changed":"a","last_updated":"b"}),
+            json!([]),
+            Value::Null,
+        ] {
+            assert_eq!(read("sensor.room_2", 200, body).unwrap_err(), BAD_REPLY);
+        }
+    }
+
+    #[test]
+    fn reject_redirects_and_http_errors_without_exposing_response_body() {
+        for (status, message) in [
+            (
+                307,
+                "Home Assistant redirected the request; use its final origin",
+            ),
+            (404, "Home Assistant entity sensor.room_2 was not found"),
+            (401, "Home Assistant returned HTTP 401"),
+        ] {
+            let result = read("sensor.room_2", status, json!({"message": "secret"}));
+            assert_eq!(result.unwrap_err(), message);
+        }
     }
 }

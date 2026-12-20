@@ -1,12 +1,13 @@
 """Use real TLS on loopback after the worker checks the tenant's private IP policy."""
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from uuid import UUID
+from uuid import UUID, uuid4
 
 AUTHORITY = "192.168.10.20:8123"
 ORIGIN = "https://" + AUTHORITY
@@ -15,6 +16,11 @@ ITEM = {"entityId": "sensor.room_2"}
 STATE = {"entity_id": ITEM["entityId"], "state": "20.1",
          "attributes": {"nested": [1, {"name": "Room"}], "unit_of_measurement": "°C"},
          "last_changed": "2026-01-02T03:04:05Z", "last_updated": "2026-01-02T03:04:06Z"}
+SECOND = {"entityId": "sensor.temperature"}
+UNAVAILABLE = dict(STATE, entity_id=SECOND["entityId"], state="unavailable",
+                   attributes={"nested": [2, {"name": "Outside"}]},
+                   last_reported="2026-01-02T03:04:07Z")
+PREVIOUS_SHA = "2bab6883baa91d15a1a5b177b656ce29fdd228cf8f3a5c637512b6d8e8bb50ca"
 
 
 def smoke(kind, recipe):
@@ -31,6 +37,71 @@ def smoke(kind, recipe):
     }]}
 
 
+def save_and_reopen(call, flow):
+    saved = call("FlowService/SaveFlow", flow=flow, expectedDraftVersion=flow["draftVersion"])["flow"]
+    reopened = call("FlowService/GetFlow", id=flow["id"])["flow"]
+    assert saved["draftVersion"] == reopened["draftVersion"] and saved["nodes"] == reopened["nodes"]
+    return reopened
+
+
+def bind_smoke(call, draft, kind, account):
+    flow_id, = call("VersionService/ImportBundle", bundleJson=json.dumps(draft))["flowIds"]
+    flow = call("FlowService/GetFlow", id=flow_id)["flow"]
+    read = next(node for node in flow["nodes"] if node["id"] == "read")
+    assert read["type"] == kind
+    config = json.loads(read["configJson"])
+    read["configJson"] = json.dumps(dict(config, baseUrl=ORIGIN, credential=account))
+    mapping = dict(keepOnlySet=True, assignments=[
+        dict(name="state", value="{{ $json.state }}"),
+        dict(name="nested", value="{{ $json.attributes.nested }}"),
+        dict(name="source", value="{{ $('start').linked().entityId }}"),
+    ])
+    flow["nodes"].append(dict(id="inspect", type="core.set", configJson=json.dumps(mapping)))
+    flow["edges"].append({"from": "read", "to": "inspect"})
+    return save_and_reopen(call, flow)
+
+
+def run_smoke(call, flow, calls):
+    calls.clear()
+    run = call("RunService/StartRun", flowId=flow["id"], draft=flow,
+               inputJson=json.dumps([ITEM, SECOND]))["runId"]
+    call("RunService/WatchRun", runId=run)
+    state = call("RunService/GetRun", runId=run)["state"]["run"]
+    assert state["status"] == "succeeded", state.get("error")
+    assert calls == ["/api/states/sensor.room_2", "/api/states/sensor.temperature"]
+
+    def output(node):
+        data = call("RunService/GetNodeData", runId=run, nodeId=node, side="DATA_SIDE_OUTPUT")
+        assert TOKEN not in json.dumps(data)
+        return json.loads(data["itemsJson"])
+
+    assert output("read") == [STATE, UNAVAILABLE]
+    assert output("inspect") == [
+        dict(state=row["state"], nested=row["attributes"]["nested"], source=row["entity_id"])
+        for row in [STATE, UNAVAILABLE]]
+    calls.clear()
+
+
+def upgrade(call, pinned, kind, account, calls):
+    flow = call("FlowService/GetFlow", id=pinned["id"])["flow"]
+    assert flow["nodes"] == pinned["nodes"] and flow["draftVersion"] == pinned["draftVersion"]
+    run_smoke(call, flow, calls)
+    read = next(node for node in flow["nodes"] if node["id"] == "read")
+    config = dict(json.loads(read["configJson"]), credential=account)
+    selection = dict(nodeId="read", source=read["type"], target=kind, configJson=json.dumps(config))
+    review = call("FlowService/ReviewPluginUpgrade", flow=flow, selection=[selection])
+    assert review["diagnostics"][0]["status"] == "Ready", review["diagnostics"]
+    patch, = review["patch"]
+    assert patch["target"] == kind
+    read.update(type=kind, configJson=patch["configJson"])
+    updated = save_and_reopen(call, flow)
+    run_smoke(call, updated, calls)
+    restored = call("VersionService/RestoreVersion", flowId=flow["id"], version=pinned["draftVersion"],
+                    expectedDraftVersion=updated["draftVersion"])["flow"]
+    assert restored["nodes"] == pinned["nodes"] and not calls
+    print("0.1.0 pin, reviewed upgrade and rollback passed")
+
+
 def compare(api, args, tls):
     calls = []
     mode = "state"
@@ -41,13 +112,17 @@ def compare(api, args, tls):
         assert headers["Authorization"] == "Bearer " + TOKEN
         if path == "/api/":
             return 200, {"message": "API running."}
+        if path == "/api/states/sensor.temperature":
+            return 200, dict(UNAVAILABLE, context={"id": "drop"})
+        if path == "/api/states/sensor.missing":
+            return 404, {"message": TOKEN}
         assert path == "/api/states/sensor.room_2"
-        if mode in ("missing", "redirect", "revoked"):
-            return {"missing": 404, "redirect": 307, "revoked": 401}[mode], {}
+        if mode == "redirect":
+            return 307, {}, {"Location": "/api/states/sensor.temperature"}
+        if mode in ("missing", "revoked"):
+            return {"missing": 404, "revoked": 401}[mode], {"message": TOKEN}
         if mode == "wrong":
             return 200, dict(STATE, entity_id="sensor.other")
-        if mode == "unavailable":
-            return 200, dict(STATE, state="unavailable", last_reported="2026-01-02T03:04:07Z")
         if mode in ("boundary", "oversize"):
             body = json.dumps(STATE).encode()
             return 200, body.ljust(262144 + int(mode == "oversize"))
@@ -63,16 +138,22 @@ def compare(api, args, tls):
             assert rows == [STATE] and len(calls) == 1
             calls.clear()
     with api.tenant(respond, tls=tls) as call:
-        def install(marketplace):
-            plugin = api.install(call, args.bundle, "wormation/plugin-home-assistant" if marketplace else None)
+        def install(bundle, marketplace=False):
+            component = base64.b64decode(json.loads(bundle.read_bytes())["component"], validate=True)
+            if bundle == Path("target/ha.wormation-plugin"):
+                assert component == Path("plugin.wasm").read_bytes()
+            digest = hashlib.sha256(component).hexdigest()
+            plugin = api.install(call, bundle, "wormation/plugin-home-assistant" if marketplace else None)
             kind, = plugin["kinds"]
+            assert kind == f"tenantpkg.home-assistant.homeassistant.state@{plugin['version']}:{digest}"
             request, = plugin["credentialRequests"]
             recipe = request["id"]
             activation = dict(package="home-assistant", version=plugin["version"], enabled=True,
                               hosts=[AUTHORITY], approvedTypes=[recipe],
                               installation=plugin["installation"], acknowledgeUnsigned=True)
             call("PluginService/SetPluginActivation", **activation)
-            saved = call("CredentialService/CreateCredential", name="Plugin", type=recipe, fields=fields)["credential"]
+            saved = call("CredentialService/CreateCredential", name="Plugin " + plugin["version"],
+                         type=recipe, fields=fields)["credential"]
             assert TOKEN not in json.dumps(saved)
             return kind, recipe, activation, saved["id"]
 
@@ -92,17 +173,30 @@ def compare(api, args, tls):
             assert calls == (["/api/", "/api/states/sensor.room_2"] if allowed else [])
             calls.clear()
 
-        kind, recipe, activation, account = install(args.marketplace)
+        if args.previous:
+            assert hashlib.sha256(args.previous.read_bytes()).hexdigest() == PREVIOUS_SHA
+            previous, old_recipe, _, old_account = install(args.previous)
+            old_draft = smoke(previous, old_recipe)
+            old_draft["flows"][0]["key"] = str(uuid4())
+            pinned = bind_smoke(call, old_draft, previous, old_account)
+        kind, recipe, activation, account = install(args.bundle, args.marketplace)
         network(account, False)
-        owner = UUID(call.sql("SELECT tenant_id FROM plugin_versions"))
+        owner = UUID(call.sql("SELECT DISTINCT tenant_id FROM plugin_versions"))
         call.sql(f"INSERT INTO tenant_network_allowlist(tenant_id,cidr,description,enabled) "
                  f"VALUES ('{owner}','192.168.10.20/32','TLS fixture',true)")
         network(account, True)
         print("First tenant: credential test and state read denied then allowed over TLS")
-        draft = smoke(kind, recipe)
-        if args.marketplace:
-            assert json.loads(Path("smoke.json").read_text()) == draft
-        flow_id, = call("VersionService/ImportBundle", bundleJson=json.dumps(draft))["flowIds"]
+        if args.export_smoke or activation["version"] == "0.1.0":
+            # The native replacement catalog still points at the previous reader.
+            draft = smoke(kind, recipe)
+        else:
+            draft = json.loads(Path("smoke.json").read_text())
+            assert draft == smoke(kind, recipe), "smoke.json must match the installed bundle"
+        flow = bind_smoke(call, draft, kind, account)
+        run_smoke(call, flow, calls)
+        print("Saved and reopened smoke: two direct states, nested arrays and linked inputs passed")
+        if args.previous:
+            upgrade(call, pinned, kind, account, calls)
         old = call("CredentialService/CreateCredential", name="Native", type="httpBearer", fields=fields)["credential"]
         accounts = [(native, old["id"]), (kind, account)]
         if args.migration:
@@ -119,7 +213,7 @@ def compare(api, args, tls):
             api.migration(call, accounts, dict(config, entityId="{{ $json.entityId }}"), activation)
             assert not calls
         for mode, items, count, ok in [
-            ("state", [ITEM], 1, True), ("unavailable", [ITEM], 1, True),
+            ("state", [ITEM], 1, True), ("unavailable", [ITEM, SECOND], 2, True),
             ("wrong", [ITEM], 1, False), ("missing", [ITEM], 1, False),
             ("revoked", [ITEM], 1, False), ("redirect", [ITEM], 1, False),
             ("invalid", [{"entityId": "light.a/b"}], 0, False),
@@ -135,7 +229,24 @@ def compare(api, args, tls):
                     mode, node, len(calls), result.get("error"))
                 observed.append((list(calls), json.loads(result.get("itemsJson") or "[]")))
             assert observed[0] == observed[1], mode
+            if ok:
+                assert observed[1][1] == [UNAVAILABLE if item == SECOND else STATE for item in items]
             print(mode, count, "GETs per implementation")
+        mode = "state"
+        items = [ITEM] * 15 + [{"entityId": "sensor.missing", "marker": 15}, SECOND]
+        for collect in [False, True]:
+            calls.clear()
+            result = api.run(call, kind, dict(config, credential=account), items, collect=collect)
+            assert TOKEN not in json.dumps(result)
+            requested = items if collect else items[:16]
+            assert calls == ["/api/states/" + item["entityId"] for item in requested]
+            if collect:
+                assert json.loads(result["itemsJson"]) == [STATE] * 15 + [UNAVAILABLE]
+                assert result["failures"] == [{
+                    "item": items[15], "error": "item 15: Home Assistant entity sensor.missing was not found"}]
+            else:
+                assert result["status"] == "failed" and "item 15:" in result["error"]
+        print("Second window: stopped after 16 GETs or collected source 15 and continued through 17")
         calls.clear()
         def withdraw():
             call.sql(f"UPDATE tenant_network_allowlist SET enabled=false WHERE tenant_id='{owner}'")
@@ -143,12 +254,11 @@ def compare(api, args, tls):
         assert result["status"] == "failed" and not calls and TOKEN not in json.dumps(result)
         network(account, False)
         call.sql(f"UPDATE tenant_network_allowlist SET enabled=true WHERE tenant_id='{owner}'")
-        if args.migration:
-            api.check_second_version(call, args.bundle, activation, flow_id)
+        api.check_second_version(call, args.bundle, activation, flow["id"])
         other = call("TeamService/CreateTenant", name="Second", slug="second")["tenantId"]
         call("TeamService/SwitchTenant", tenantId=other)
         assert not call("PluginService/ListPlugins").get("plugins")
-        second, _, _, second_account = install(False)
+        second, _, _, second_account = install(args.bundle)
         assert second == kind and second_account != account
         network(second_account, False)
         print("Second tenant: same installation pin and authority, no network grant, zero GETs")
@@ -161,6 +271,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wormation", type=Path, default=Path("../../wormation"))
     parser.add_argument("--bundle", type=Path, default=Path("target/ha.wormation-plugin"))
+    parser.add_argument("--previous", type=Path, help="published 0.1.0 bundle for draft upgrade and rollback")
     parser.add_argument("--export-smoke", type=Path)
     parser.add_argument("--migration", action="store_true")
     parser.add_argument("--marketplace", action="store_true")
