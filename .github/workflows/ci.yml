@@ -14,7 +14,7 @@ jobs:
           persist-credentials: false
       - run: cargo test --locked
       - id: build
-        uses: wormation/plugin-release-action@789eab694a14156289d414044993af0c33ce575d # v1.6.0
+        uses: wormation/plugin-release-action@97bca9720ae4b14fca1d9114e6a8bbf05b12967a # v1.15.0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: home-assistant-candidate
