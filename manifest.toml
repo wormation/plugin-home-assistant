@@ -1,5 +1,5 @@
 id = "home-assistant"
-version = "0.3.0"
+version = "1.0.0"
 kinds = ["homeassistant.state"]
 tenant_hosts = true
 hosts_from_credentials = true

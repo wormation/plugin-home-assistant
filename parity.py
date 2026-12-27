@@ -20,7 +20,7 @@ SECOND = {"entityId": "sensor.temperature"}
 UNAVAILABLE = dict(STATE, entity_id=SECOND["entityId"], state="unavailable",
                    attributes={"nested": [2, {"name": "Outside"}]},
                    last_reported="2026-01-02T03:04:07Z")
-PREVIOUS_SHA = "4f655b817313b4b64cca1e28f2e32fb241d7e5eb9e2f79aba6968a12fcaf120c"
+PREVIOUS_SHA = "8352f76104e8185d6cdc1c524096b5f5fb08b0797a630b52b095fd1da3e78d7d"
 
 
 def smoke(kind, recipe):
@@ -100,7 +100,7 @@ def upgrade(call, pinned, kind, account, calls):
                     expectedDraftVersion=updated["draftVersion"])["flow"]
     assert restored["nodes"] == pinned["nodes"] and not calls
     run_smoke(call, restored, calls)
-    print("0.2.0 pin, reviewed upgrade and rollback passed")
+    print("0.3.0 pin, reviewed upgrade and rollback passed")
 
 
 def compare(api, args, tls):
@@ -155,12 +155,13 @@ def compare(api, args, tls):
             assert kind == f"tenantpkg.home-assistant.homeassistant.state@{plugin['version']}:{digest}"
             request, = plugin["credentialRequests"]
             recipe = request["id"]
-            if plugin["version"] == "0.3.0":
+            if plugin["version"] in ("0.3.0", "1.0.0"):
                 assert plugin["hostsFromCredentials"] and plugin["tenantHosts"]
+                assert plugin.get("customIcon"), "Home Assistant package logo missing"
                 call("PluginService/SetPluginActivation", package="home-assistant", version=plugin["version"],
                      enabled=True, hosts=[], approvedTypes=[recipe], installation=plugin["installation"],
                      acknowledgeUnsigned=True)
-                call("CredentialService/CreateCredential", name="Standard HTTPS", type=recipe,
+                call("CredentialService/CreateCredential", name="Standard HTTPS " + plugin["version"], type=recipe,
                      fields=dict(fields, origin="https://home.example.org"))
             activation = dict(package="home-assistant", version=plugin["version"], enabled=True,
                               hosts=[AUTHORITY], approvedTypes=[recipe],
@@ -212,7 +213,7 @@ def compare(api, args, tls):
         flow = bind_smoke(call, draft, kind, account)
         run_smoke(call, flow, calls)
         print("Saved and reopened smoke: two direct states, nested arrays and linked inputs passed")
-        if activation["version"] == "0.3.0":
+        if activation["version"] in ("0.3.0", "1.0.0"):
             result = api.run(call, kind, dict(credential=account, operation="getHistory",
                              entityId="{{ $json.entityId }}"), [SECOND, ITEM])
             assert json.loads(result.get("itemsJson") or "[]") == [dict(STATE, state="19"), STATE], result.get("error")
@@ -322,7 +323,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wormation", type=Path, default=Path("../../wormation"))
     parser.add_argument("--bundle", type=Path, default=Path("target/ha.wormation-plugin"))
-    parser.add_argument("--previous", type=Path, help="published 0.2.0 bundle for draft upgrade and rollback")
+    parser.add_argument("--previous", type=Path, help="published 0.3.0 bundle for draft upgrade and rollback")
     parser.add_argument("--export-smoke", type=Path)
     parser.add_argument("--migration", action="store_true")
     parser.add_argument("--marketplace", action="store_true")

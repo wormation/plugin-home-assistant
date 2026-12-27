@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="home-assistant.svg" width="96" height="96" alt="Home Assistant">
+</p>
+
 # Home Assistant for Wormation
 
 Use **Home Assistant** to check a temperature sensor, review its history,
@@ -123,10 +127,11 @@ above 1,024 inputs into smaller batches. Each request has a 30-second timeout.
 | Response too large | Try one entity instead of all states. For large attributes, expose a smaller template sensor in Home Assistant and read its ID instead. |
 | Invalid state object | Check that the proxy returns Home Assistant JSON for the requested ID, including attributes and timestamps. |
 
-## Upgrade from 0.1.1 or 0.2.0
+## Upgrade to 1.0.0
 
-Version 0.3.0 accepts standard HTTPS origins from credentials. Review this
-change before enabling the new version. Approve the credential type,
+Version 1.0.0 keeps all eleven operations and the credential settings from
+0.3.0. If upgrading from 0.1.1 or 0.2.0, review the change to standard HTTPS
+origins supplied by credentials. Enable 1.0.0 and approve the credential type,
 any custom port and the optional lookup for this version, then select
 a compatible connection in the draft upgrade review. The previous `baseUrl`
 still works if it matches the connection. If it differs, verify the intended
@@ -161,7 +166,7 @@ and tenant isolation. No live instance is needed.
 Local builds can differ from CI. Use `--bundle PATH` with the CI artifact
 and `--export-smoke smoke.json` to refresh the example pins. Omit
 `--export-smoke` to verify the checked-in example. Add `--previous PATH`
-with the published [0.2.0 bundle](https://github.com/wormation/plugin-home-assistant/releases/tag/v0.2.0)
+with the published [0.3.0 bundle](https://github.com/wormation/plugin-home-assistant/releases/tag/v0.3.0)
 to compare results and test a reviewed draft upgrade and rollback.
 
 Releases use the [Wormation release action](https://github.com/wormation/plugin-release-action) on version tags matching the package manifest.
