@@ -4,10 +4,22 @@
       "name": "operation",
       "label": "Operation",
       "type": "select",
-      "options": [{"value": "getState", "label": "Get Entity State"}],
+      "options": [
+        {"value": "getState", "label": "Get Entity State"},
+        {"value": "listStates", "label": "List Entity States"},
+        {"value": "getHistory", "label": "Get Entity History (Last 24 Hours)"},
+        {"value": "getLogbook", "label": "Get Entity Logbook (Today)"},
+        {"value": "listCalendars", "label": "List Calendars"},
+        {"value": "listActions", "label": "List Actions by Domain"},
+        {"value": "listEvents", "label": "List Event Listeners"},
+        {"value": "listComponents", "label": "List Loaded Components"},
+        {"value": "getConfig", "label": "Get Configuration Summary"},
+        {"value": "getCoreState", "label": "Get Core State"},
+        {"value": "getStatus", "label": "Get API Status"}
+      ],
       "default": "getState",
       "runtimeExpression": false,
-      "description": "Read the current state, attributes and timestamps once per input item."
+      "description": "One read per input. Lists return one item per record. History and logbook use Home Assistant’s default time windows."
     },
     {
       "name": "baseUrl",
@@ -20,6 +32,7 @@
     {
       "name": "entityId",
       "label": "Entity ID",
+      "showIf": {"operation": ["getState", "getHistory", "getLogbook"]},
       "type": "string",
       "required": true,
       "expression": true,

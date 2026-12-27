@@ -20,7 +20,7 @@ SECOND = {"entityId": "sensor.temperature"}
 UNAVAILABLE = dict(STATE, entity_id=SECOND["entityId"], state="unavailable",
                    attributes={"nested": [2, {"name": "Outside"}]},
                    last_reported="2026-01-02T03:04:07Z")
-PREVIOUS_SHA = "167c1decf3f3768fc1c8ab8d8bc98930cd935ca2cb1c1f318be6ffda8c5bc77f"
+PREVIOUS_SHA = "4f655b817313b4b64cca1e28f2e32fb241d7e5eb9e2f79aba6968a12fcaf120c"
 
 
 def smoke(kind, recipe):
@@ -100,7 +100,7 @@ def upgrade(call, pinned, kind, account, calls):
                     expectedDraftVersion=updated["draftVersion"])["flow"]
     assert restored["nodes"] == pinned["nodes"] and not calls
     run_smoke(call, restored, calls)
-    print("0.1.1 pin, reviewed upgrade and rollback passed")
+    print("0.2.0 pin, reviewed upgrade and rollback passed")
 
 
 def compare(api, args, tls):
@@ -115,6 +115,10 @@ def compare(api, args, tls):
             return 200, {"message": "API running."}
         if path == "/api/states":
             return 200, [dict(STATE, attributes={"friendly_name": "Room temperature"}), UNAVAILABLE]
+        if path == "/api/history/period?filter_entity_id=sensor.temperature":
+            return 200, []
+        if path == "/api/history/period?filter_entity_id=sensor.room_2":
+            return 200, [[dict(STATE, state="19"), STATE]]
         if path == "/api/states/sensor.temperature":
             return 200, dict(UNAVAILABLE, context={"id": "drop"})
         if path == "/api/states/sensor.missing":
@@ -151,6 +155,13 @@ def compare(api, args, tls):
             assert kind == f"tenantpkg.home-assistant.homeassistant.state@{plugin['version']}:{digest}"
             request, = plugin["credentialRequests"]
             recipe = request["id"]
+            if plugin["version"] == "0.3.0":
+                assert plugin["hostsFromCredentials"] and plugin["tenantHosts"]
+                call("PluginService/SetPluginActivation", package="home-assistant", version=plugin["version"],
+                     enabled=True, hosts=[], approvedTypes=[recipe], installation=plugin["installation"],
+                     acknowledgeUnsigned=True)
+                call("CredentialService/CreateCredential", name="Standard HTTPS", type=recipe,
+                     fields=dict(fields, origin="https://home.example.org"))
             activation = dict(package="home-assistant", version=plugin["version"], enabled=True,
                               hosts=[AUTHORITY], approvedTypes=[recipe],
                               installation=plugin["installation"], acknowledgeUnsigned=True)
@@ -201,6 +212,15 @@ def compare(api, args, tls):
         flow = bind_smoke(call, draft, kind, account)
         run_smoke(call, flow, calls)
         print("Saved and reopened smoke: two direct states, nested arrays and linked inputs passed")
+        if activation["version"] == "0.3.0":
+            result = api.run(call, kind, dict(credential=account, operation="getHistory",
+                             entityId="{{ $json.entityId }}"), [SECOND, ITEM])
+            assert json.loads(result.get("itemsJson") or "[]") == [dict(STATE, state="19"), STATE], result.get("error")
+            assert calls == ["/api/history/period?filter_entity_id=" + i["entityId"] for i in [SECOND, ITEM]]
+            calls.clear()
+            result = api.run(call, kind, dict(credential=account, operation="listStates"), [{}])
+            assert len(json.loads(result.get("itemsJson") or "[]")) == 2 and calls == ["/api/states"], result.get("error")
+            calls.clear()
         if args.previous:
             upgrade(call, pinned, kind, account, calls)
         accounts = [(kind, account)]
@@ -302,7 +322,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wormation", type=Path, default=Path("../../wormation"))
     parser.add_argument("--bundle", type=Path, default=Path("target/ha.wormation-plugin"))
-    parser.add_argument("--previous", type=Path, help="published 0.1.1 bundle for draft upgrade and rollback")
+    parser.add_argument("--previous", type=Path, help="published 0.2.0 bundle for draft upgrade and rollback")
     parser.add_argument("--export-smoke", type=Path)
     parser.add_argument("--migration", action="store_true")
     parser.add_argument("--marketplace", action="store_true")

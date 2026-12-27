@@ -1,9 +1,13 @@
 id = "home-assistant"
-version = "0.2.0"
+version = "0.3.0"
 kinds = ["homeassistant.state"]
 tenant_hosts = true
-icon = "house-plug"
+hosts_from_credentials = true
+icon = "plugin:home-assistant"
 protocol = "0.3.0"
+
+[icons]
+home-assistant = "home-assistant.svg"
 
 [execution."homeassistant.state"]
 automatic_retry = true
@@ -13,9 +17,9 @@ requires = ["expressions", "batch", "http", "choices:entityId"]
 id = "account"
 label = "Home Assistant"
 expose = true
-service_url = { label = "Home Assistant origin", placeholder = "https://ha.example.org:8123", path = false }
+service_url = { label = "Home Assistant origin", placeholder = "https://home.example.org", path = false, description = "Use HTTPS without /api. For a custom port, approve the exact host and port under Plugins first. Private networks also need a tenant network rule." }
 test_path = "/api/"
-fields = [{ name = "token", label = "Long-lived access token", secret = true }]
+fields = [{ name = "token", label = "Long-lived access token", secret = true, description = "In Home Assistant, open Profile → Security → Long-lived access tokens. Paste the token without the Bearer prefix." }]
 auth = { kind = "bearer", token = "token" }
 
 [[credential_bindings]]
