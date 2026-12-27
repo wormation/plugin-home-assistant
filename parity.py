@@ -20,7 +20,7 @@ SECOND = {"entityId": "sensor.temperature"}
 UNAVAILABLE = dict(STATE, entity_id=SECOND["entityId"], state="unavailable",
                    attributes={"nested": [2, {"name": "Outside"}]},
                    last_reported="2026-01-02T03:04:07Z")
-PREVIOUS_SHA = "2bab6883baa91d15a1a5b177b656ce29fdd228cf8f3a5c637512b6d8e8bb50ca"
+PREVIOUS_SHA = "167c1decf3f3768fc1c8ab8d8bc98930cd935ca2cb1c1f318be6ffda8c5bc77f"
 
 
 def smoke(kind, recipe):
@@ -32,7 +32,7 @@ def smoke(kind, recipe):
             {"id": "start", "type": "trigger.start", "position": {"x": 0, "y": 0}, "config": {}},
             {"id": "read", "type": kind, "position": {"x": 270, "y": 0},
              "config": {"operation": "getState", "credential": "rustmation:credential:0",
-                        "baseUrl": "https://ha.example.org:8123", "entityId": "{{ $json.entityId }}"}},
+                         "entityId": "{{ $json.entityId }}"}},
         ]},
     }]}
 
@@ -50,7 +50,7 @@ def bind_smoke(call, draft, kind, account):
     read = next(node for node in flow["nodes"] if node["id"] == "read")
     assert read["type"] == kind
     config = json.loads(read["configJson"])
-    read["configJson"] = json.dumps(dict(config, baseUrl=ORIGIN, credential=account))
+    read["configJson"] = json.dumps(dict(config, credential=account))
     mapping = dict(keepOnlySet=True, assignments=[
         dict(name="state", value="{{ $json.state }}"),
         dict(name="nested", value="{{ $json.attributes.nested }}"),
@@ -99,7 +99,8 @@ def upgrade(call, pinned, kind, account, calls):
     restored = call("VersionService/RestoreVersion", flowId=flow["id"], version=pinned["draftVersion"],
                     expectedDraftVersion=updated["draftVersion"])["flow"]
     assert restored["nodes"] == pinned["nodes"] and not calls
-    print("0.1.0 pin, reviewed upgrade and rollback passed")
+    run_smoke(call, restored, calls)
+    print("0.1.1 pin, reviewed upgrade and rollback passed")
 
 
 def compare(api, args, tls):
@@ -112,6 +113,8 @@ def compare(api, args, tls):
         assert headers["Authorization"] == "Bearer " + TOKEN
         if path == "/api/":
             return 200, {"message": "API running."}
+        if path == "/api/states":
+            return 200, [dict(STATE, attributes={"friendly_name": "Room temperature"}), UNAVAILABLE]
         if path == "/api/states/sensor.temperature":
             return 200, dict(UNAVAILABLE, context={"id": "drop"})
         if path == "/api/states/sensor.missing":
@@ -119,8 +122,8 @@ def compare(api, args, tls):
         assert path == "/api/states/sensor.room_2"
         if mode == "redirect":
             return 307, {}, {"Location": "/api/states/sensor.temperature"}
-        if mode in ("missing", "revoked"):
-            return {"missing": 404, "revoked": 401}[mode], {"message": TOKEN}
+        if mode in ("missing", "revoked", "limited", "down"):
+            return {"missing": 404, "revoked": 401, "limited": 429, "down": 503}[mode], {"message": TOKEN}
         if mode == "wrong":
             return 200, dict(STATE, entity_id="sensor.other")
         if mode in ("boundary", "oversize"):
@@ -178,6 +181,7 @@ def compare(api, args, tls):
             previous, old_recipe, _, old_account = install(args.previous)
             old_draft = smoke(previous, old_recipe)
             old_draft["flows"][0]["key"] = str(uuid4())
+            old_draft["flows"][0]["definition"]["nodes"][1]["config"]["baseUrl"] = ORIGIN
             pinned = bind_smoke(call, old_draft, previous, old_account)
         kind, recipe, activation, account = install(args.bundle, args.marketplace)
         network(account, False)
@@ -189,6 +193,8 @@ def compare(api, args, tls):
         if args.export_smoke or activation["version"] == "0.1.0":
             # The native replacement catalog still points at the previous reader.
             draft = smoke(kind, recipe)
+            if activation["version"] == "0.1.0":
+                draft["flows"][0]["definition"]["nodes"][1]["config"]["baseUrl"] = ORIGIN
         else:
             draft = json.loads(Path("smoke.json").read_text())
             assert draft == smoke(kind, recipe), "smoke.json must match the installed bundle"
@@ -197,9 +203,33 @@ def compare(api, args, tls):
         print("Saved and reopened smoke: two direct states, nested arrays and linked inputs passed")
         if args.previous:
             upgrade(call, pinned, kind, account, calls)
-        old = call("CredentialService/CreateCredential", name="Native", type="httpBearer", fields=fields)["credential"]
-        accounts = [(native, old["id"]), (kind, account)]
+        accounts = [(kind, account)]
+        if args.previous:
+            accounts.insert(0, (previous, old_account))
+        if activation["version"] not in ("0.1.0", "0.1.1"):
+            operation = dict(kind=kind, operation="choices:entityId", approved=True)
+            call("PluginService/SetPluginActivation", **activation, operations=[operation])
+            def choices(search):
+                calls.clear()
+                result = call("PluginService/LookupPluginChoices", flowId=flow["id"], kind=kind,
+                              field="entityId", credentialId=account, search=search)
+                assert calls == ["/api/states"] and TOKEN not in json.dumps(result)
+                return result["choices"]
+            assert choices("Room temperature") == [dict(label="Room temperature", value=ITEM["entityId"],
+                                                       detail=ITEM["entityId"])]
+            assert choices("sensor.temperature")[0]["label"] == SECOND["entityId"]
+            call("PluginService/SetPluginActivation", **activation, operations=[])
+            run_smoke(call, flow, calls)
+            for mode, expected in [("revoked", "Replace the long-lived"), ("limited", "polling frequency"),
+                                   ("down", "reverse proxy")]:
+                calls.clear()
+                failure = api.run(call, kind, dict(credential=account), [ITEM])
+                assert failure["status"] == "failed" and expected in failure["error"]
+                assert TOKEN not in json.dumps(failure) and len(calls) == 1
+            calls.clear()
         if args.migration:
+            old = call("CredentialService/CreateCredential", name="Native", type="httpBearer", fields=fields)["credential"]
+            accounts = [(native, old["id"]), (kind, account)]
             for base in ["http://" + AUTHORITY, "https://192.168.10.20"]:
                 blocked = call("FlowService/CreateFlow", name="Unsupported endpoint")["flow"]
                 start, = blocked["nodes"]
@@ -228,9 +258,10 @@ def compare(api, args, tls):
                 assert len(calls) == count and result.get("status") == ("succeeded" if ok else "failed"), (
                     mode, node, len(calls), result.get("error"))
                 observed.append((list(calls), json.loads(result.get("itemsJson") or "[]")))
-            assert observed[0] == observed[1], mode
+            if len(observed) == 2:
+                assert observed[0] == observed[1], mode
             if ok:
-                assert observed[1][1] == [UNAVAILABLE if item == SECOND else STATE for item in items]
+                assert observed[-1][1] == [UNAVAILABLE if item == SECOND else STATE for item in items]
             print(mode, count, "GETs per implementation")
         mode = "state"
         items = [ITEM] * 15 + [{"entityId": "sensor.missing", "marker": 15}, SECOND]
@@ -271,7 +302,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wormation", type=Path, default=Path("../../wormation"))
     parser.add_argument("--bundle", type=Path, default=Path("target/ha.wormation-plugin"))
-    parser.add_argument("--previous", type=Path, help="published 0.1.0 bundle for draft upgrade and rollback")
+    parser.add_argument("--previous", type=Path, help="published 0.1.1 bundle for draft upgrade and rollback")
     parser.add_argument("--export-smoke", type=Path)
     parser.add_argument("--migration", action="store_true")
     parser.add_argument("--marketplace", action="store_true")

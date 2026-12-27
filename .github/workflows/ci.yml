@@ -12,9 +12,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: cargo test --locked
       - id: build
-        uses: wormation/plugin-release-action@97bca9720ae4b14fca1d9114e6a8bbf05b12967a # v1.15.0
+        uses: wormation/plugin-release-action@85dab881972db474a724ce38aeda5d3b01df4ad2 # v1.19.0
+      - name: Check formatting, lint and tests
+        env:
+          RUSTUP_TOOLCHAIN: 1.99.0
+        run: |
+          rustup component add clippy rustfmt
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: home-assistant-candidate

@@ -85,7 +85,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "plugin-home-assistant"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -311,10 +311,11 @@ dependencies = [
 
 [[package]]
 name = "wormation-plugin-sdk"
-version = "0.3.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16a265bbbc198864d4d14c8097acc1b6c9a802fa9a9af5c16725e19b359d6061"
+checksum = "54abcd5a2498e849491e05f80c8c9c91c5ff451ef6221b87027a8a6c9af3ebff"
 dependencies = [
+ "serde_json",
  "wit-bindgen",
 ]
 

@@ -1,0 +1,40 @@
+{
+  "fields": [
+    {
+      "name": "operation",
+      "label": "Operation",
+      "type": "select",
+      "options": [{"value": "getState", "label": "Get Entity State"}],
+      "default": "getState",
+      "runtimeExpression": false,
+      "description": "Read the current state, attributes and timestamps once per input item."
+    },
+    {
+      "name": "baseUrl",
+      "label": "Home Assistant origin",
+      "type": "string",
+      "runtimeExpression": false,
+      "placeholder": "Use the selected connection",
+      "description": "Leave blank to use the connection. A saved origin must match its HTTPS address and port."
+    },
+    {
+      "name": "entityId",
+      "label": "Entity ID",
+      "type": "string",
+      "required": true,
+      "expression": true,
+      "default": "{{ $json.entityId }}",
+      "placeholder": "light.kitchen",
+      "description": "Find an entity by name or ID, enter domain.object_id, or keep {{ $json.entityId }} to read a different entity per item."
+    }
+  ],
+  "lookups": {
+    "entityId": {
+      "path": "/api/states",
+      "items": "",
+      "label": ["/attributes/friendly_name", "/entity_id"],
+      "value": "/entity_id",
+      "detail": "/entity_id"
+    }
+  }
+}
