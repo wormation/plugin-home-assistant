@@ -7,7 +7,7 @@
       "name": "Home Assistant · entity state",
       "credentials": [
         {
-          "type": "plugin:63670faa359ac81e0e599b9d25d895ce5bd4b7c5e18ec48bdd4a8f4e8aeada0f",
+          "type": "plugin:18e60d95841a3df477212fa2d8231b2232ec85e918346708725b8d2d3c5f493d",
           "name": "Home Assistant smoke account"
         }
       ],
@@ -35,7 +35,7 @@
           },
           {
             "id": "read",
-            "type": "tenantpkg.home-assistant.homeassistant.state@0.1.1:22b04a41dfe6b8d92b4e89efbb2338fc6a92bcb4ee0f395f1e356f10a96ccd85",
+            "type": "tenantpkg.home-assistant.homeassistant.state@0.2.0:0a8cce32a40901153ad31dbed3bc880ac8822757a6c00cec926196c070116a18",
             "position": {
               "x": 270,
               "y": 0
@@ -43,7 +43,6 @@
             "config": {
               "operation": "getState",
               "credential": "rustmation:credential:0",
-              "baseUrl": "https://ha.example.org:8123",
               "entityId": "{{ $json.entityId }}"
             }
           }
